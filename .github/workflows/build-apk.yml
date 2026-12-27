@@ -13,12 +13,22 @@ jobs:
         with:
           distribution: 'temurin'
           java-version: '17'
-      - name: Dar permiso a gradlew
-        run: chmod +x gradlew
+      - name: Descomprimir ZIP del proyecto
+        run: |
+          ls -la
+          ZIP=$(ls *.zip | head -n 1)
+          echo "Usando ZIP: $ZIP"
+          unzip -o "$ZIP" -d proyecto
+          find proyecto -maxdepth 3 -type f -name "gradlew" | head
+          echo "PROYECTO_DIR=$(dirname $(find proyecto -name "gradlew" | head -n 1))" >> $GITHUB_ENV
+          ls -R proyecto | head -n 100
       - name: Build Debug APK
-        run: ./gradlew assembleDebug
+        run: |
+          cd "$PROYECTO_DIR"
+          chmod +x gradlew
+          ./gradlew assembleDebug
       - name: Subir APK
         uses: actions/upload-artifact@v4
         with:
           name: app-debug-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+          path: ${{ env.PROYECTO_DIR }}/app/build/outputs/apk/debug/app-debug.apk
