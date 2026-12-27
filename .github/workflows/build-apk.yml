@@ -13,7 +13,7 @@ jobs:
         with:
           distribution: 'temurin'
           java-version: '17'
-      - name: Crear proyecto minimo
+      - name: Crear proyecto minimo SIN Compose
         run: |
           mkdir -p app/src/main/java/com/irapuato/tv
           cat > settings.gradle <<'EOF'
@@ -27,19 +27,18 @@ jobs:
           EOF
           cat > app/build.gradle <<'EOF'
           plugins { id 'com.android.application'; id 'org.jetbrains.kotlin.android' }
-          android { namespace 'com.irapuato.tv'; compileSdk 34; defaultConfig { applicationId 'com.irapuato.tv'; minSdk 21; targetSdk 34; versionCode 1; versionName '1.0' }; buildTypes { release { minifyEnabled false } }; compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }; kotlinOptions { jvmTarget = '17' }; buildFeatures { compose true }; composeOptions { kotlinCompilerExtensionVersion '1.5.14' } }
-          dependencies { implementation platform('androidx.compose:compose-bom:2023.10.01'); implementation 'androidx.compose.ui:ui'; implementation 'androidx.compose.material3:material3'; implementation 'androidx.activity:activity-compose:1.8.2'; implementation 'androidx.core:core-ktx:1.12.0' }
+          android { namespace 'com.irapuato.tv'; compileSdk 34; defaultConfig { applicationId 'com.irapuato.tv'; minSdk 21; targetSdk 34; versionCode 1; versionName '1.0' }; buildTypes { release { minifyEnabled false } }; compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }; kotlinOptions { jvmTarget = '17' } }
+          dependencies { implementation 'androidx.core:core-ktx:1.12.0' }
           EOF
           cat > app/src/main/AndroidManifest.xml <<'EOF'
           <manifest xmlns:android="http://schemas.android.com/apk/res/android"><application android:label="Tv Irapuato" android:theme="@android:style/Theme.Material.Light"><activity android:name=".MainActivity" android:exported="true"><intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /><category android:name="android.intent.category.LEANBACK_LAUNCHER" /></intent-filter></activity></application></manifest>
           EOF
           cat > app/src/main/java/com/irapuato/tv/MainActivity.kt <<'EOF'
           package com.irapuato.tv
+          import android.app.Activity
           import android.os.Bundle
-          import androidx.activity.ComponentActivity
-          import androidx.activity.compose.setContent
-          import androidx.compose.material3.Text
-          class MainActivity : ComponentActivity() { override fun onCreate(savedInstanceState: Bundle?) { super.onCreate(savedInstanceState); setContent { Text("Tv Irapuato - Irapuato, Gto.") } } }
+          import android.widget.TextView
+          class MainActivity : Activity() { override fun onCreate(savedInstanceState: Bundle?) { super.onCreate(savedInstanceState); val tv = TextView(this); tv.text = "Tv Irapuato - Irapuato, Gto."; tv.textSize = 28f; setContentView(tv) } }
           EOF
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v3
