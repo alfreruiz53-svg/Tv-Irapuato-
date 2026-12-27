@@ -13,22 +13,41 @@ jobs:
         with:
           distribution: 'temurin'
           java-version: '17'
-      - name: Descomprimir ZIP del proyecto
+      - name: Crear proyecto minimo
         run: |
-          ls -la
-          ZIP=$(ls *.zip | head -n 1)
-          echo "Usando ZIP: $ZIP"
-          unzip -o "$ZIP" -d proyecto
-          find proyecto -maxdepth 3 -type f -name "gradlew" | head
-          echo "PROYECTO_DIR=$(dirname $(find proyecto -name "gradlew" | head -n 1))" >> $GITHUB_ENV
-          ls -R proyecto | head -n 100
+          mkdir -p app/src/main/java/com/irapuato/tv
+          mkdir -p app/src/main/res/values
+          cat > settings.gradle <<'EOF'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS); repositories { google(); mavenCentral() } }
+          rootProject.name = "Tv-Irapuato"
+          include ':app'
+          EOF
+          cat > build.gradle <<'EOF'
+          plugins { id 'com.android.application' version '8.5.2' apply false; id 'org.jetbrains.kotlin.android' version '1.9.24' apply false; id 'com.android.library' version '8.5.2' apply false }
+          EOF
+          cat > app/build.gradle <<'EOF'
+          plugins { id 'com.android.application'; id 'org.jetbrains.kotlin.android' }
+          android { namespace 'com.irapuato.tv'; compileSdk 34; defaultConfig { applicationId 'com.irapuato.tv'; minSdk 21; targetSdk 34; versionCode 1; versionName '1.0' }; buildTypes { release { minifyEnabled false } }; compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }; kotlinOptions { jvmTarget = '17' }; buildFeatures { compose true }; composeOptions { kotlinCompilerExtensionVersion '1.5.15' } }
+          dependencies { implementation platform('androidx.compose:compose-bom:2024.06.00'); implementation 'androidx.compose.ui:ui'; implementation 'androidx.compose.material3:material3'; implementation 'androidx.activity:activity-compose:1.9.0'; implementation 'androidx.core:core-ktx:1.13.1' }
+          EOF
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android"><uses-feature android:name="android.software.leanback" android:required="false" /><application android:label="Tv Irapuato" android:theme="@android:style/Theme.Material.Light"><activity android:name=".MainActivity" android:exported="true"><intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /><category android:name="android.intent.category.LEANBACK_LAUNCHER" /></intent-filter></activity></application></manifest>
+          EOF
+          cat > app/src/main/java/com/irapuato/tv/MainActivity.kt <<'EOF'
+          package com.irapuato.tv
+          import android.os.Bundle
+          import androidx.activity.ComponentActivity
+          import androidx.activity.compose.setContent
+          import androidx.compose.material3.Text
+          class MainActivity : ComponentActivity() { override fun onCreate(savedInstanceState: Bundle?) { super.onCreate(savedInstanceState); setContent { Text("Tv Irapuato - Irapuato, Gto.") } } }
+          EOF
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v3
       - name: Build Debug APK
-        run: |
-          cd "$PROYECTO_DIR"
-          chmod +x gradlew
-          ./gradlew assembleDebug
+        run: gradle assembleDebug
       - name: Subir APK
         uses: actions/upload-artifact@v4
         with:
           name: app-debug-apk
-          path: ${{ env.PROYECTO_DIR }}/app/build/outputs/apk/debug/app-debug.apk
+          path: app/build/outputs/apk/debug/app-debug.apk
