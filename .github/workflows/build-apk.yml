@@ -17,13 +17,15 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: Descomprimir zips si existen
+      - name: Descomprimir zips y limpiar duplicados
         run: |
           for f in *.zip; do
             if [ -f "$f" ]; then
               unzip -o "$f"
             fi
           done
+          # Eliminar archivos XML y Kotlin duplicados con sufijos como _1, _2, _1_1, etc.
+          find app/src -type f -regextype posix-extended -regex '.*(_[0-9]+)+\.(xml|kt|java)$' -delete
 
       - name: Configurar Gradle con Jetpack Compose y dependencias
         run: |
