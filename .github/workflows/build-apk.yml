@@ -37,6 +37,125 @@ jobs:
           EOF
           fi
 
+      - name: Reparar ViewModel.kt
+        run: |
+          mkdir -p app/src/main/java/com/example/iptv/ui
+          cat > app/src/main/java/com/example/iptv/ui/ViewModel.kt <<'EOF'
+          package com.example.iptv.ui
+
+          import android.app.Application
+          import androidx.lifecycle.AndroidViewModel
+          import androidx.lifecycle.viewModelScope
+          import com.example.iptv.data.Repository
+          import com.example.iptv.download.DownloadWorker
+          import com.example.iptv.model.*
+          import kotlinx.coroutines.flow.*
+          import kotlinx.coroutines.launch
+
+          data class UiState(
+              val profile: Profile? = null,
+              val channels: List<Channel> = emptyList(),
+              val group: String = "Todos",
+              val groups: List<String> = emptyList(),
+              val current: Channel? = null,
+              val nowPlaying: String = "",
+              val engine: Engine = Engine.EXOPLAYER,
+              val epg: List<EpgEntry> = emptyList(),
+              val showProfiles: Boolean = false,
+              val showDownloads: Boolean = false
+          ) {
+              val filtered = channels.filter {
+                  group == "Todos" || it.group == group || (group == "Favoritos" && it.isFav)
+              }
+          }
+
+          class MainViewModel(app: Application) : AndroidViewModel(app) {
+              val repo = Repository(app)
+              val state = MutableStateFlow(UiState())
+
+              var showProfiles: Boolean
+                  get() = state.value.showProfiles
+                  set(v) {
+                      state.value = state.value.copy(showProfiles = v)
+                  }
+
+              var showDownloads: Boolean
+                  get() = state.value.showDownloads
+                  set(v) {
+                      state.value = state.value.copy(showDownloads = v)
+                  }
+
+              init {
+                  viewModelScope.launch {
+                      val p = repo.activeProfile()
+                      if (p != null) load(p)
+                  }
+              }
+
+              suspend fun load(p: Profile) {
+                  val ch = repo.loadChannels(p)
+                  repo.loadEpg(p)
+                  state.value = state.value.copy(
+                      profile = p,
+                      channels = ch,
+                      groups = ch.map { it.group }.distinct()
+                  )
+              }
+
+              fun selectGroup(g: String) {
+                  state.value = state.value.copy(group = g)
+              }
+
+              fun setEngine(e: Engine) {
+                  state.value = state.value.copy(engine = e)
+              }
+
+              fun play(ch: Channel) {
+                  state.value = state.value.copy(current = ch, nowPlaying = ch.name)
+                  viewModelScope.launch {
+                      state.value = state.value.copy(
+                          epg = repo.dao.epg(ch.epgId.ifEmpty { ch.id }, System.currentTimeMillis())
+                      )
+                  }
+              }
+
+              fun playCatchup() {
+                  val ch = state.value.current ?: return
+                  state.value = state.value.copy(nowPlaying = "Catch-up: " + ch.name)
+              }
+
+              fun toggleFav(ch: Channel) {
+                  viewModelScope.launch {
+                      repo.dao.fav(ch.id, !ch.isFav)
+                      state.value = state.value.copy(
+                          channels = state.value.channels.map {
+                              if (it.id == ch.id) it.copy(isFav = !it.isFav) else it
+                          }
+                      )
+                  }
+              }
+
+              fun download(ch: Channel) {
+                  DownloadWorker.enqueue(getApplication(), ch.url, ch.name)
+              }
+
+              fun addProfile(p: Profile) {
+                  viewModelScope.launch {
+                      val id = repo.dao.saveProfile(p)
+                      repo.switchProfile(id)
+                      load(p.copy(id = id))
+                  }
+              }
+
+              fun switchUserProfile(p: Profile) {
+                  viewModelScope.launch {
+                      repo.switchProfile(p.id)
+                      load(p)
+                  }
+              }
+          }
+          EOF
+
       - name: Configurar Gradle con Jetpack Compose y dependencias
         run: |
           cat > gradle.properties <<'EOF'
@@ -147,10 +266,6 @@ jobs:
 
       - name: Build Debug APK
         run: ./gradlew assembleDebug --stacktrace
-
-      - name: Mostrar ViewModel.kt si falla
-        if: failure()
-        run: cat app/src/main/java/com/example/iptv/ui/ViewModel.kt
 
       - name: Subir APK
         uses: actions/upload-artifact@v4
