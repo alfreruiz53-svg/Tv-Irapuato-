@@ -1,280 +1,60 @@
 name: Build APK
-
 on:
   workflow_dispatch:
   push:
     branches: [ main, master ]
-
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-
-      - name: Set up JDK 17
-        uses: actions/setup-java@v4
+      - uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
           java-version: '17'
-
-      - name: Descomprimir zips y limpiar duplicados
+      - name: Descomprimir y limpiar
         run: |
-          for f in *.zip; do
-            if [ -f "$f" ]; then
-              unzip -o "$f"
-            fi
-          done
-          # Eliminar archivos XML y Kotlin duplicados con sufijos como _1, _2, _1_1, etc.
+          for f in *.zip; do [ -f "$f" ] && unzip -o "$f"; done
           find app/src -type f -regextype posix-extended -regex '.*(_[0-9]+)+\.(xml|kt|java)$' -delete
-
-          # Crear Theme.IPTV si no existe
-          mkdir -p app/src/main/res/values
-          if ! grep -rn "Theme.IPTV" app/src/main/res/values/ 2>/dev/null; then
-            cat > app/src/main/res/values/themes.xml <<'EOF'
-          <resources>
-              <style name="Theme.IPTV" parent="android:Theme.Material.NoActionBar" />
-          </resources>
-          EOF
-          fi
-
-      - name: Reparar ViewModel.kt completo
+          mkdir -p app/src/main/res/values app/src/main/java/com/example/iptv/ui
+          grep -rn "Theme.IPTV" app/src/main/res/values/ 2>/dev/null || printf '<resources><style name="Theme.IPTV" parent="android:Theme.Material.NoActionBar"/></resources>\n' > app/src/main/res/values/themes.xml
+      - name: Reparar ViewModel y Gradle
         run: |
-          mkdir -p app/src/main/java/com/example/iptv/ui
-          cat > app/src/main/java/com/example/iptv/ui/ViewModel.kt <<'EOF'
-          package com.example.iptv.ui
-
-          import android.app.Application
-          import androidx.lifecycle.AndroidViewModel
-          import androidx.lifecycle.viewModelScope
-          import com.example.iptv.data.Repository
-          import com.example.iptv.download.DownloadWorker
-          import com.example.iptv.model.*
-          import kotlinx.coroutines.flow.*
-          import kotlinx.coroutines.launch
-
-          data class WatchHistoryItem(
-              val title: String = "",
-              val watchedAt: Long = 0L,
-              val durationWatchedMs: Long = 0L
-          )
-
-          data class UserProfile(
-              val id: Long = 0L,
-              val name: String = "Usuario",
-              val avatar: String = "",
-              val isKids: Boolean = false,
-              val maxRating: String = "18+",
-              val pinHash: String? = null,
-              val isActive: Boolean = true
-          )
-
-          data class UiState(
-              val profile: Profile? = null,
-              val channels: List<Channel> = emptyList(),
-              val group: String = "Todos",
-              val groups: List<String> = emptyList(),
-              val current: Channel? = null,
-              val nowPlaying: String = "",
-              val engine: Engine = Engine.EXOPLAYER,
-              val epg: List<EpgEntry> = emptyList(),
-              val showProfiles: Boolean = false,
-              val showDownloads: Boolean = false,
-              val stats: Map<String, Long> = emptyMap(),
-              val history: List<WatchHistoryItem> = emptyList(),
-              val movies: List<VodItem> = emptyList(),
-              val series: List<VodItem> = emptyList(),
-              val watchlist: List<VodItem> = emptyList(),
-              val episodes: List<VodItem> = emptyList(),
-              val userProfiles: List<UserProfile> = listOf(UserProfile(id = 1L, name = "Principal", isActive = true)),
-              val activeUserProfile: UserProfile? = UserProfile(id = 1L, name = "Principal", isActive = true)
-          ) {
-              val filtered = channels.filter {
-                  group == "Todos" || it.group == group || (group == "Favoritos" && it.isFav)
-              }
-          }
-
+          python3 -c '
+          vm = """package com.example.iptv.ui
+          import android.app.Application; import androidx.lifecycle.*; import com.example.iptv.data.Repository; import com.example.iptv.download.DownloadWorker; import com.example.iptv.model.*; import kotlinx.coroutines.flow.*; import kotlinx.coroutines.launch
+          data class WatchHistoryItem(val title: String = "", val watchedAt: Long = 0L, val durationWatchedMs: Long = 0L)
+          data class UserProfile(val id: Long = 0L, val name: String = "Usuario", val avatar: String = "", val isKids: Boolean = false, val maxRating: String = "18+", val pinHash: String? = null, val isActive: Boolean = true)
+          data class UiState(val profile: Profile? = null, val channels: List<Channel> = emptyList(), val group: String = "Todos", val groups: List<String> = emptyList(), val current: Channel? = null, val nowPlaying: String = "", val engine: Engine = Engine.EXOPLAYER, val epg: List<EpgEntry> = emptyList(), val showProfiles: Boolean = false, val showDownloads: Boolean = false, val stats: Map<String, Long> = emptyMap(), val history: List<WatchHistoryItem> = emptyList(), val movies: List<VodItem> = emptyList(), val series: List<VodItem> = emptyList(), val watchlist: List<VodItem> = emptyList(), val episodes: List<VodItem> = emptyList(), val userProfiles: List<UserProfile> = listOf(UserProfile(1L, "Principal", isActive = true)), val activeUserProfile: UserProfile? = UserProfile(1L, "Principal", isActive = true)) { val filtered = channels.filter { group == "Todos" || it.group == group || (group == "Favoritos" && it.isFav) } }
           class MainViewModel(app: Application) : AndroidViewModel(app) {
-              val repo = Repository(app)
-              val state = MutableStateFlow(UiState())
-
-              var showProfiles: Boolean
-                  get() = state.value.showProfiles
-                  set(v) {
-                      state.value = state.value.copy(showProfiles = v)
-                  }
-
-              var showDownloads: Boolean
-                  get() = state.value.showDownloads
-                  set(v) {
-                      state.value = state.value.copy(showDownloads = v)
-                  }
-
-              init {
-                  viewModelScope.launch {
-                      val p = repo.activeProfile()
-                      if (p != null) load(p)
-                  }
-              }
-
-              suspend fun load(p: Profile) {
-                  val ch = repo.loadChannels(p)
-                  repo.loadEpg(p)
-                  state.value = state.value.copy(
-                      profile = p,
-                      channels = ch,
-                      groups = ch.map { it.group }.distinct()
-                  )
-              }
-
-              fun selectGroup(g: String) {
-                  state.value = state.value.copy(group = g)
-              }
-
-              fun setEngine(e: Engine) {
-                  state.value = state.value.copy(engine = e)
-              }
-
-              fun play(ch: Channel) {
-                  state.value = state.value.copy(current = ch, nowPlaying = ch.name)
-                  viewModelScope.launch {
-                      state.value = state.value.copy(
-                          epg = repo.dao.epg(ch.epgId.ifEmpty { ch.id }, System.currentTimeMillis())
-                      )
-                  }
-              }
-
-              fun playCatchup() {
-                  val ch = state.value.current ?: return
-                  state.value = state.value.copy(nowPlaying = "Catch-up: " + ch.name)
-              }
-
-              fun toggleFav(ch: Channel) {
-                  viewModelScope.launch {
-                      repo.dao.fav(ch.id, !ch.isFav)
-                      state.value = state.value.copy(
-                          channels = state.value.channels.map {
-                              if (it.id == ch.id) it.copy(isFav = !it.isFav) else it
-                          }
-                      )
-                  }
-              }
-
-              fun download(ch: Channel) {
-                  DownloadWorker.enqueue(getApplication(), ch.url, ch.name)
-              }
-
-              fun addProfile(p: Profile) {
-                  viewModelScope.launch {
-                      val id = repo.dao.saveProfile(p)
-                      repo.switchProfile(id)
-                      load(p.copy(id = id))
-                  }
-              }
-
-              fun switchUserProfile(p: Any?) {
-                  when (p) {
-                      is Profile -> viewModelScope.launch {
-                          repo.switchProfile(p.id)
-                          load(p)
-                      }
-                      is UserProfile -> {
-                          state.value = state.value.copy(
-                              activeUserProfile = p,
-                              userProfiles = state.value.userProfiles.map { it.copy(isActive = it.id == p.id) }
-                          )
-                      }
-                  }
-              }
-
-              fun createUserProfile(name: String, avatar: String = "", isKids: Boolean = false, maxRating: String = "18+", pin: String? = null) {
-                  val newId = (state.value.userProfiles.maxOfOrNull { it.id } ?: 0L) + 1L
-                  val newProfile = UserProfile(id = newId, name = name, avatar = avatar, isKids = isKids, maxRating = maxRating, pinHash = pin, isActive = false)
-                  state.value = state.value.copy(userProfiles = state.value.userProfiles + newProfile)
-              }
-
-              fun clearHistory() {
-                  state.value = state.value.copy(history = emptyList(), stats = emptyMap())
-              }
-
-              fun pushSync(vararg args: Any?) {}
-              fun pullSync(vararg args: Any?) {}
-              fun loadVod(vararg args: Any?) {}
-              fun loadEpisodes(vararg args: Any?) {}
-              fun playVod(item: VodItem) {
-                  state.value = state.value.copy(nowPlaying = item.name)
-              }
-          }
-          EOF
-
-      - name: Configurar Gradle con Jetpack Compose y dependencias
-        run: |
-          cat > gradle.properties <<'EOF'
-          org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8
-          android.useAndroidX=true
-          android.enableJetifier=true
-          kotlin.code.style=official
-          EOF
-
-          cat > settings.gradle <<'EOF'
-          pluginManagement {
-              repositories {
-                  google()
-                  mavenCentral()
-                  gradlePluginPortal()
-              }
-          }
-          dependencyResolutionManagement {
-              repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
-              repositories {
-                  google()
-                  mavenCentral()
-              }
-          }
-          rootProject.name = "Tv-Irapuato"
-          include ':app'
-          EOF
-
-          cat > build.gradle <<'EOF'
-          plugins {
-              id 'com.android.application' version '8.2.2' apply false
-              id 'org.jetbrains.kotlin.android' version '1.9.22' apply false
-          }
-          EOF
-
-          cat > app/build.gradle <<'EOF'
-          plugins {
-              id 'com.android.application'
-              id 'org.jetbrains.kotlin.android'
-          }
-
-          android {
-              namespace 'com.example.iptv'
-              compileSdk 34
-
-              defaultConfig {
-                  applicationId 'com.example.iptv'
-                  minSdk 21
-                  targetSdk 34
-                  versionCode 1
-                  versionName '1.0'
-              }
-
-              buildTypes {
-                  release {
-                      minifyEnabled false
-                  }
-              }
-
-              compileOptions {
-                  sourceCompatibility JavaVersion.VERSION_17
-                  targetCompatibility JavaVersion.VERSION_17
-              }
-
-              kotlinOptions {
-                  jvmTarget = '17'
-              }
-
-              buildFeatures {
-                  compose true
-              }
-
+              val repo = Repository(app); val state = MutableStateFlow(UiState())
+              var showProfiles: Boolean; get() = state.value.showProfiles; set(v) { state.value = state.value.copy(showProfiles = v) }
+              var showDownloads: Boolean; get() = state.value.showDownloads; set(v) { state.value = state.value.copy(showDownloads = v) }
+              init { viewModelScope.launch { repo.activeProfile()?.let { load(it) } } }
+              suspend fun load(p: Profile) { val ch = repo.loadChannels(p); repo.loadEpg(p); state.value = state.value.copy(profile = p, channels = ch, groups = ch.map { it.group }.distinct()) }
+              fun selectGroup(g: String) { state.value = state.value.copy(group = g) }
+              fun setEngine(e: Engine) { state.value = state.value.copy(engine = e) }
+              fun play(ch: Channel) { state.value = state.value.copy(current = ch, nowPlaying = ch.name); viewModelScope.launch { state.value = state.value.copy(epg = repo.dao.epg(ch.epgId.ifEmpty { ch.id }, System.currentTimeMillis())) } }
+              fun playCatchup() { state.value.current?.let { state.value = state.value.copy(nowPlaying = "Catch-up: " + it.name) } }
+              fun toggleFav(ch: Channel) { viewModelScope.launch { repo.dao.fav(ch.id, !ch.isFav); state.value = state.value.copy(channels = state.value.channels.map { if (it.id == ch.id) it.copy(isFav = !it.isFav) else it }) } }
+              fun download(ch: Channel) { DownloadWorker.enqueue(getApplication(), ch.url, ch.name) }
+              fun addProfile(p: Profile) { viewModelScope.launch { val id = repo.dao.saveProfile(p); repo.switchProfile(id); load(p.copy(id = id)) } }
+              fun switchUserProfile(p: Any?) { when (p) { is Profile -> viewModelScope.launch { repo.switchProfile(p.id); load(p) }; is UserProfile -> state.value = state.value.copy(activeUserProfile = p, userProfiles = state.value.userProfiles.map { it.copy(isActive = it.id == p.id) }) } }
+              fun createUserProfile(name: String, avatar: String = "", isKids: Boolean = false, maxRating: String = "18+", pin: String? = null) { val id = (state.value.userProfiles.maxOfOrNull { it.id } ?: 0L) + 1L; state.value = state.value.copy(userProfiles = state.value.userProfiles + UserProfile(id, name, avatar, isKids, maxRating, pin, false)) }
+              fun clearHistory() { state.value = state.value.copy(history = emptyList(), stats = emptyMap()) }
+              fun pushSync(vararg a: Any?) {}; fun pullSync(vararg a: Any?) {}; fun loadVod(vararg a: Any?) {}; fun loadEpisodes(vararg a: Any?) {}; fun playVod(i: VodItem) { state.value = state.value.copy(nowPlaying = i.name) }
+          }"""
+          open("app/src/main/java/com/example/iptv/ui/ViewModel.kt", "w").write("\n".join(l.strip() for l in vm.splitlines()))
+          open("gradle.properties", "w").write("org.gradle.jvmargs=-Xmx2048m\nandroid.useAndroidX=true\nandroid.enableJetifier=true\n")
+          open("settings.gradle", "w").write("pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }\ndependencyResolutionManagement { repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS); repositories { google(); mavenCentral() } }\nrootProject.name = \"Tv-Irapuato\"\ninclude \":app\"\n")
+          open("build.gradle", "w").write("plugins { id \"com.android.application\" version \"8.2.2\" apply false; id \"org.jetbrains.kotlin.android\" version \"1.9.22\" apply false }\n")
+          open("app/build.gradle", "w").write("plugins { id \"com.android.application\"; id \"org.jetbrains.kotlin.android\" }\nandroid { namespace \"com.example.iptv\"; compileSdk 34; defaultConfig { applicationId \"com.example.iptv\"; minSdk 21; targetSdk 34; versionCode 1; versionName \"1.0\" }; compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }; kotlinOptions { jvmTarget = \"17\" }; buildFeatures { compose true }; composeOptions { kotlinCompilerExtensionVersion \"1.5.10\" } }\ndependencies { implementation \"androidx.core:core-ktx:1.12.0\"; implementation \"androidx.lifecycle:lifecycle-runtime-ktx:2.7.0\"; implementation \"androidx.activity:activity-compose:1.8.2\"; implementation platform(\"androidx.compose:compose-bom:2024.02.00\"); implementation \"androidx.compose.ui:ui\"; implementation \"androidx.compose.ui:ui-graphics\"; implementation \"androidx.compose.material3:material3\"; implementation \"androidx.compose.material:material-icons-extended\"; implementation \"androidx.tv:tv-foundation:1.0.0-alpha10\"; implementation \"androidx.tv:tv-material:1.0.0-alpha10\"; implementation \"org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3\"; implementation \"androidx.media3:media3-exoplayer:1.2.1\"; implementation \"androidx.media3:media3-exoplayer-hls:1.2.1\"; implementation \"androidx.media3:media3-ui:1.2.1\"; implementation \"io.coil-kt:coil-compose:2.5.0\" }\n")
+          '
+          WIDGET_FILE=$(find . -name "WeatherWidget.kt" | head -n 1)
+          [ -n "$WIDGET_FILE" ] && sed -i '/^package /a import androidx.compose.ui.unit.dp' "$WIDGET_FILE"
+      - uses: gradle/actions/setup-gradle@v3
+      - run: gradle wrapper --gradle-version 8.2 && ./gradlew assembleDebug --stacktrace
+      - uses: actions/upload-artifact@v4
+        with:
+          name: app-debug-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
