@@ -26,7 +26,7 @@ jobs:
           import android.app.Application; import androidx.lifecycle.*; import com.example.iptv.data.Repository; import com.example.iptv.download.DownloadWorker; import com.example.iptv.model.*; import kotlinx.coroutines.flow.*; import kotlinx.coroutines.launch
           data class WatchHistoryItem(val title: String = "", val watchedAt: Long = 0L, val durationWatchedMs: Long = 0L)
           data class UserProfile(val id: Long = 0L, val name: String = "Usuario", val avatar: String = "", val isKids: Boolean = false, val maxRating: String = "18+", val pinHash: String? = null, val isActive: Boolean = true)
-          data class WatchStats(val totalMs: Long = 0L, val byChannel: Map<String, Long> = emptyMap(), val byDay: Map<Long, Long> = emptyMap())
+          data class WatchStats(val totalMs: Long = 0L, val byChannel: List<Pair<String, Long>> = emptyList(), val byDay: List<Pair<String, Long>> = emptyList())
           data class UiState(val profile: Profile? = null, val channels: List<Channel> = emptyList(), val group: String = "Todos", val groups: List<String> = emptyList(), val current: Channel? = null, val nowPlaying: String = "", val engine: Engine = Engine.EXOPLAYER, val epg: List<EpgEntry> = emptyList(), val showProfiles: Boolean = false, val showDownloads: Boolean = false, val stats: WatchStats = WatchStats(), val history: List<WatchHistoryItem> = emptyList(), val movies: List<VodItem> = emptyList(), val series: List<VodItem> = emptyList(), val watchlist: List<VodItem> = emptyList(), val episodes: List<VodItem> = emptyList(), val userProfiles: List<UserProfile> = listOf(UserProfile(1L, "Principal", isActive = true)), val activeUserProfile: UserProfile? = UserProfile(1L, "Principal", isActive = true)) { val filtered = channels.filter { group == "Todos" || it.group == group || (group == "Favoritos" && it.isFav) } }
           class MainViewModel(app: Application) : AndroidViewModel(app) {
               val repo = Repository(app); val state = MutableStateFlow(UiState())
@@ -42,7 +42,7 @@ jobs:
               fun download(ch: Channel) { DownloadWorker.enqueue(getApplication(), ch.url, ch.name) }
               fun addProfile(p: Profile) { viewModelScope.launch { val id = repo.dao.saveProfile(p); repo.switchProfile(id); load(p.copy(id = id)) } }
               fun switchUserProfile(p: Any?) { when (p) { is Profile -> viewModelScope.launch { repo.switchProfile(p.id); load(p) }; is UserProfile -> state.value = state.value.copy(activeUserProfile = p, userProfiles = state.value.userProfiles.map { it.copy(isActive = it.id == p.id) }) } }
-              fun createUserProfile(name: String, avatar: String = "", pin: String? = null, isKids: Boolean = false, maxRating: String = "18+") { val id = (state.value.userProfiles.maxOfOrNull { it.id } ?: 0L) + 1L; state.value = state.value.copy(userProfiles = state.value.userProfiles + UserProfile(id, name, avatar, isKids, maxRating, pin, false)) }
+              fun createUserProfile(name: String, avatar: String = "", isKids: Boolean = false, maxRating: String = "18+", pin: String? = null) { val id = (state.value.userProfiles.maxOfOrNull { it.id } ?: 0L) + 1L; state.value = state.value.copy(userProfiles = state.value.userProfiles + UserProfile(id, name, avatar, isKids, maxRating, pin, false)) }
               fun clearHistory() { state.value = state.value.copy(history = emptyList(), stats = WatchStats()) }
               suspend fun pushSync(vararg a: Any?): Boolean = true; suspend fun pullSync(vararg a: Any?): Boolean = true; fun loadVod(vararg a: Any?) {}; suspend fun loadEpisodes(vararg a: Any?): List<VodItem> = emptyList(); fun playVod(i: VodItem) { state.value = state.value.copy(nowPlaying = i.name) }
           }"""
@@ -51,7 +51,7 @@ jobs:
               c = open(f).read()
               if "R." in c and "import com.example.iptv.R" not in c: c = re.sub(r"^(package [^\n]+)", r"\1\nimport com.example.iptv.R", c, 1)
               if "WeatherWidget.kt" in f and "unit.dp" not in c: c = re.sub(r"^(package [^\n]+)", r"\1\nimport androidx.compose.ui.unit.dp", c, 1)
-              if "VoiceSearchScreen.kt" in f: c = c.replace("LocalContext.current as Activity", "LocalContext.current as androidx.activity.ComponentActivity")
+              if "VoiceSearchScreen.kt" in f: c = re.sub(r"as\s+Activity\b", "as androidx.activity.ComponentActivity", c)
               if "EqualizerScreen.kt" in f: c += ")" * max(0, c.count("(") - c.count(")")) + "}" * max(0, c.count("{") - c.count("}"))
               c = re.sub(r"(?<!@Dao\n)(?<!Dao\n)(\binterface\s+\w*Dao\b)", r"@androidx.room.Dao\n\1", c)
               open(f, "w").write(c)
