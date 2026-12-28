@@ -27,6 +27,16 @@ jobs:
           # Eliminar archivos XML y Kotlin duplicados con sufijos como _1, _2, _1_1, etc.
           find app/src -type f -regextype posix-extended -regex '.*(_[0-9]+)+\.(xml|kt|java)$' -delete
 
+          # Crear Theme.IPTV si no existe
+          mkdir -p app/src/main/res/values
+          if ! grep -rn "Theme.IPTV" app/src/main/res/values/ 2>/dev/null; then
+            cat > app/src/main/res/values/themes.xml <<'EOF'
+          <resources>
+              <style name="Theme.IPTV" parent="android:Theme.Material.NoActionBar" />
+          </resources>
+          EOF
+          fi
+
       - name: Configurar Gradle con Jetpack Compose y dependencias
         run: |
           cat > gradle.properties <<'EOF'
