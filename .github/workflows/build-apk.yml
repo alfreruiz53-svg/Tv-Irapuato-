@@ -16,13 +16,12 @@ jobs:
         run: |
           for f in *.zip; do [ -f "$f" ] && unzip -o "$f"; done
           find app/src -type f -regextype posix-extended -regex '.*(_[0-9]+)+\.(xml|kt|java)$' -delete
-          rm -f app/src/main/java/com/example/iptv/ui/{ContinueWatching,EpgRemindersScreen,EqualizerScreen,KaraokeScreen,OfflineScreen,ParentalScreen,PartyScreen,RadioScreen,Recommendations,ScreenTimeScreen,SearchScreen,StatsScreen,SyncScreen,VodScreen,VoiceSearchScreen,WhoIsWatching}.kt
-          rm -f app/src/main/java/com/example/iptv/sync/SyncWorker.kt
+          rm -f app/src/main/java/com/example/iptv/ui/{ContinueWatching,EpgRemindersScreen,EqualizerScreen,KaraokeScreen,OfflineScreen,ParentalScreen,PartyScreen,RadioScreen,Recommendations,ScreenTimeScreen,SearchScreen,StatsScreen,SyncScreen,VodScreen,VoiceSearchScreen,WhoIsWatching}.kt app/src/main/java/com/example/iptv/sync/SyncWorker.kt
           mkdir -p app/src/main/res/values app/src/main/java/com/example/iptv/ui
           grep -rn "Theme.IPTV" app/src/main/res/values/ 2>/dev/null || printf '<resources><style name="Theme.IPTV" parent="android:Theme.Material.NoActionBar"/></resources>\n' > app/src/main/res/values/themes.xml
-      - name: Configurar proyecto y dependencias
+      - name: Configurar M3U, Xtream, Stalker y ExoPlayer
         run: |
-          python3 -c '
+          python3 - <<'EOF'
           import glob, re
           vm = """package com.example.iptv.ui
           import android.app.Application; import androidx.lifecycle.*; import com.example.iptv.data.Repository; import com.example.iptv.download.DownloadWorker; import com.example.iptv.model.*; import kotlinx.coroutines.flow.*; import kotlinx.coroutines.launch
@@ -36,34 +35,69 @@ jobs:
               fun selectGroup(g: String) { state.value = state.value.copy(group = g) }
               fun setEngine(e: Engine) { state.value = state.value.copy(engine = e) }
               fun play(ch: Channel) { state.value = state.value.copy(current = ch, nowPlaying = ch.name); viewModelScope.launch { state.value = state.value.copy(epg = repo.dao.epg(ch.epgId.ifEmpty { ch.id }, System.currentTimeMillis())) } }
-              fun nextChannel() { val list = state.value.filtered; val i = list.indexOf(state.value.current); if (list.isNotEmpty()) play(list[(i + 1) % list.size]) }
-              fun prevChannel() { val list = state.value.filtered; val i = list.indexOf(state.value.current); if (list.isNotEmpty()) play(list[(i - 1 + list.size) % list.size]) }
+              fun nextChannel() { val l = state.value.filtered; val i = l.indexOf(state.value.current); if (l.isNotEmpty()) play(l[(i + 1) % l.size]) }
+              fun prevChannel() { val l = state.value.filtered; val i = l.indexOf(state.value.current); if (l.isNotEmpty()) play(l[(i - 1 + l.size) % l.size]) }
               fun playCatchup() { state.value.current?.let { state.value = state.value.copy(nowPlaying = "Catch-up: " + it.name) } }
               fun playCatchupProgram(vararg a: Any?) { playCatchup() }
               fun toggleFav(ch: Channel) { viewModelScope.launch { repo.dao.fav(ch.id, !ch.isFav); state.value = state.value.copy(channels = state.value.channels.map { if (it.id == ch.id) it.copy(isFav = !it.isFav) else it }) } }
               fun download(ch: Channel) { DownloadWorker.enqueue(getApplication(), ch.url, ch.name) }
               fun addProfile(p: Profile) { viewModelScope.launch { val id = repo.dao.saveProfile(p); repo.switchProfile(id); load(p.copy(id = id)) } }
               fun switchTo(p: Profile) { viewModelScope.launch { repo.switchProfile(p.id); load(p) } }
+              fun saveSource(type: String, name: String, url: String, user: String, pass: String, mac: String) { val u = url.trim().trimEnd(chr(47)); val finalUrl = when (type) { "XTREAM" -> "$u/get.php?username=${user.trim()}&password=${pass.trim()}&type=m3u_plus&output=ts"; "STALKER" -> "$u/portal.php?mac=${mac.trim()}"; else -> url.trim() }; addProfile(Profile(name = name.ifBlank { type }, url = finalUrl, active = true)) }
+          }"""
+          app_kt = """package com.example.iptv.ui
+          import android.net.Uri; import androidx.compose.foundation.*; import androidx.compose.foundation.layout.*; import androidx.compose.foundation.lazy.*; import androidx.compose.foundation.shape.RoundedCornerShape; import androidx.compose.material3.*; import androidx.compose.runtime.*; import androidx.compose.ui.*; import androidx.compose.ui.graphics.Color; import androidx.compose.ui.platform.LocalContext; import androidx.compose.ui.text.font.FontWeight; import androidx.compose.ui.unit.*; import androidx.compose.ui.viewinterop.AndroidView; import androidx.lifecycle.viewmodel.compose.viewModel; import androidx.media3.common.MediaItem; import androidx.media3.exoplayer.ExoPlayer; import androidx.media3.ui.PlayerView; import com.example.iptv.model.*
+          @Composable fun App(vm: MainViewModel = viewModel()) {
+              val st by vm.state.collectAsState(); val ctx = LocalContext.current; val player = remember { ExoPlayer.Builder(ctx).build() }
+              DisposableEffect(Unit) { onDispose { player.release() } }
+              LaunchedEffect(st.current?.url) { st.current?.url?.let { if (it.isNotBlank()) { player.setMediaItem(MediaItem.fromUri(Uri.parse(it))); player.prepare(); player.playWhenReady = true } } }
+              Surface(Modifier.fillMaxSize(), color = Color(0xFF0B0E14)) {
+                  Row(Modifier.fillMaxSize().padding(12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                      Column(Modifier.width(180.dp).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                          Text("IPTV TV", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                          Button(onClick = { vm.showProfiles = true }, modifier = Modifier.fillMaxWidth()) { Text("+ M3U/Xtream/Stalker") }
+                          LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) { items(listOf("Todos", "Favoritos") + st.groups) { g -> Button(onClick = { vm.selectGroup(g) }, colors = ButtonDefaults.buttonColors(containerColor = if (st.group == g) Color(0xFF22C55E) else Color(0xFF1E293B)), modifier = Modifier.fillMaxWidth()) { Text(g, maxLines = 1, color = Color.White) } } }
+                      }
+                      Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                          Box(Modifier.fillMaxWidth().height(200.dp).background(Color.Black, RoundedCornerShape(8.dp)), contentAlignment = Alignment.Center) { if (st.current != null) AndroidView(factory = { PlayerView(it).apply { this.player = player } }, modifier = Modifier.fillMaxSize()) else Text("Elige un canal o agrega una lista arriba", color = Color.LightGray) }
+                          Text("Ahora: ${st.nowPlaying} (${st.filtered.size} canales)", color = Color.White, fontSize = 14.sp)
+                          LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) { items(st.filtered) { ch -> Row(Modifier.fillMaxWidth().background(if (st.current?.id == ch.id) Color(0xFF1E3A8A) else Color(0xFF161B26), RoundedCornerShape(8.dp)).clickable { vm.play(ch) }.padding(10.dp), verticalAlignment = Alignment.CenterVertically) { Column(Modifier.weight(1f)) { Text(ch.name, color = Color.White, fontWeight = FontWeight.SemiBold); Text(ch.group, color = Color.Gray, fontSize = 12.sp) }; TextButton(onClick = { vm.toggleFav(ch) }) { Text(if (ch.isFav) "★" else "☆", color = Color.Yellow, fontSize = 18.sp) } } } }
+                      }
+                      Column(Modifier.width(190.dp).fillMaxHeight()) { Text("Guia EPG", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold); Spacer(Modifier.height(8.dp)); LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) { items(st.epg) { e -> Column(Modifier.fillMaxWidth().background(Color(0xFF161B26), RoundedCornerShape(6.dp)).padding(8.dp)) { Text(e.title, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold) } } } }
+                  }
+                  if (st.showProfiles) {
+                      var tab by remember { mutableStateOf("M3U") }; var name by remember { mutableStateOf("") }; var url by remember { mutableStateOf("") }; var user by remember { mutableStateOf("") }; var pass by remember { mutableStateOf("") }; var mac by remember { mutableStateOf("00:1A:79:") }
+                      AlertDialog(onDismissRequest = { vm.showProfiles = false }, title = { Text("Agregar Lista IPTV") }, text = { Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                          Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) { listOf("M3U", "XTREAM", "STALKER").forEach { t -> FilterChip(selected = tab == t, onClick = { tab = t }, label = { Text(t) }) } }
+                          OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Nombre") }, singleLine = true)
+                          OutlinedTextField(value = url, onValueChange = { url = it }, label = { Text(if (tab == "M3U") "URL .m3u/.m3u8" else "Servidor http://...") }, singleLine = true)
+                          if (tab == "XTREAM") { OutlinedTextField(value = user, onValueChange = { user = it }, label = { Text("Usuario") }, singleLine = true); OutlinedTextField(value = pass, onValueChange = { pass = it }, label = { Text("Contrasena") }, singleLine = true) }
+                          if (tab == "STALKER") { OutlinedTextField(value = mac, onValueChange = { mac = it }, label = { Text("MAC 00:1A:79:...") }, singleLine = true) }
+                          TextButton(onClick = { tab = "M3U"; name = "Mexico Gratis"; url = "https://github.io" }) { Text("Usar lista gratis de Mexico (Prueba)") }
+                      } }, confirmButton = { Button(onClick = { if (url.isNotBlank()) { vm.saveSource(tab, name, url, user, pass, mac); vm.showProfiles = false } }) { Text("Guardar") } }, dismissButton = { TextButton(onClick = { vm.showProfiles = false }) { Text("Cerrar") } })
+                  }
+              }
           }"""
           open("app/src/main/java/com/example/iptv/ui/ViewModel.kt", "w").write("\n".join(l.strip() for l in vm.splitlines()))
+          import glob, re
           for f in glob.glob("app/src/main/java/**/*.kt", recursive=True):
               c = open(f).read()
               if "R." in c and "import com.example.iptv.R" not in c: c = re.sub(r"^(package [^\n]+)", r"\1\nimport com.example.iptv.R", c, 1)
               if "WeatherWidget.kt" in f and "unit.dp" not in c: c = re.sub(r"^(package [^\n]+)", r"\1\nimport androidx.compose.ui.unit.dp", c, 1)
-              if "App.kt" in f and "LazyVerticalGrid" in c: c = re.sub(r"^(package [^\n]+)", r"\1\nimport androidx.compose.foundation.lazy.grid.*", c, 1)
               if "Models.kt" in f: c = re.sub(r"\bval\s+profileId\s*:\s*Long\b(?!\s*=)", "val profileId: Long = 0L", c)
               if "AppDb.kt" in f: c = re.sub(r"@[\w.]*\s*interface\s+Dao\b", "@androidx.room.Dao interface Dao", c)
               open(f, "w").write(c)
           m = open("app/src/main/AndroidManifest.xml").read()
-          m = re.sub(r"android:icon=\"[^\"]*\"", "android:icon=\"@android:drawable/sym_def_app_icon\"", m)
-          if "android:icon=" not in m: m = m.replace("<application", "<application android:icon=\"@android:drawable/sym_def_app_icon\"")
-          if "category.LAUNCHER" not in m: m = m.replace("</intent-filter>", "<category android:name=\"android.intent.category.LAUNCHER\" /></intent-filter>", 1)
+          m = re.sub(r'android:icon="[^"]*"', 'android:icon="@android:drawable/sym_def_app_icon"', m)
+          if "android:icon=" not in m: m = m.replace("<application", '<application android:icon="@android:drawable/sym_def_app_icon"')
+          if "usesCleartextTraffic" not in m: m = m.replace("<application", '<application android:usesCleartextTraffic="true"')
+          if "category.LAUNCHER" not in m: m = m.replace("</intent-filter>", '<category android:name="android.intent.category.LAUNCHER" /></intent-filter>', 1)
           open("app/src/main/AndroidManifest.xml", "w").write(m)
           open("gradle.properties", "w").write("org.gradle.jvmargs=-Xmx2048m --add-opens=jdk.compiler/com.sun.tools.javac.api=ALL-UNNAMED --add-opens=jdk.compiler/com.sun.tools.javac.code=ALL-UNNAMED --add-opens=jdk.compiler/com.sun.tools.javac.comp=ALL-UNNAMED --add-opens=jdk.compiler/com.sun.tools.javac.file=ALL-UNNAMED --add-opens=jdk.compiler/com.sun.tools.javac.jvm=ALL-UNNAMED --add-opens=jdk.compiler/com.sun.tools.javac.main=ALL-UNNAMED --add-opens=jdk.compiler/com.sun.tools.javac.parser=ALL-UNNAMED --add-opens=jdk.compiler/com.sun.tools.javac.processing=ALL-UNNAMED --add-opens=jdk.compiler/com.sun.tools.javac.tree=ALL-UNNAMED --add-opens=jdk.compiler/com.sun.tools.javac.util=ALL-UNNAMED\nandroid.useAndroidX=true\nandroid.enableJetifier=true\n")
-          open("settings.gradle", "w").write("pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }\ndependencyResolutionManagement { repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS); repositories { google(); mavenCentral() } }\nrootProject.name = \"Tv-Irapuato\"\ninclude \":app\"\n")
-          open("build.gradle", "w").write("plugins { id \"com.android.application\" version \"8.2.2\" apply false; id \"org.jetbrains.kotlin.android\" version \"1.9.22\" apply false }\n")
-          open("app/build.gradle", "w").write("plugins { id \"com.android.application\"; id \"org.jetbrains.kotlin.android\"; id \"kotlin-kapt\" }\nandroid { namespace \"com.example.iptv\"; compileSdk 34; defaultConfig { applicationId \"com.example.iptv\"; minSdk 21; targetSdk 34; versionCode 1; versionName \"1.0\" }; compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }; kotlinOptions { jvmTarget = \"17\" }; buildFeatures { compose true }; composeOptions { kotlinCompilerExtensionVersion \"1.5.10\" } }\ndependencies { implementation \"androidx.core:core-ktx:1.12.0\"; implementation \"androidx.lifecycle:lifecycle-runtime-ktx:2.7.0\"; implementation \"androidx.lifecycle:lifecycle-viewmodel-compose:2.7.0\"; implementation \"androidx.activity:activity-compose:1.8.2\"; implementation platform(\"androidx.compose:compose-bom:2024.02.00\"); implementation \"androidx.compose.ui:ui\"; implementation \"androidx.compose.ui:ui-graphics\"; implementation \"androidx.compose.material3:material3\"; implementation \"androidx.compose.material:material-icons-extended\"; implementation \"androidx.tv:tv-foundation:1.0.0-alpha10\"; implementation \"androidx.tv:tv-material:1.0.0-alpha10\"; implementation \"org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3\"; implementation \"androidx.media3:media3-exoplayer:1.2.1\"; implementation \"androidx.media3:media3-exoplayer-hls:1.2.1\"; implementation \"androidx.media3:media3-ui:1.2.1\"; implementation \"androidx.media3:media3-session:1.2.1\"; implementation \"io.coil-kt:coil-compose:2.5.0\"; implementation \"androidx.room:room-runtime:2.6.1\"; implementation \"androidx.room:room-ktx:2.6.1\"; kapt \"androidx.room:room-compiler:2.6.1\"; implementation \"androidx.work:work-runtime-ktx:2.9.0\"; implementation \"androidx.datastore:datastore-preferences:1.0.0\" }\n")
-          '
+          open("settings.gradle", "w").write('pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }\ndependencyResolutionManagement { repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS); repositories { google(); mavenCentral() } }\nrootProject.name = "Tv-Irapuato"\ninclude ":app"\n')
+          open("build.gradle", "w").write('plugins { id "com.android.application" version "8.2.2" apply false; id "org.jetbrains.kotlin.android" version "1.9.22" apply false }\n')
+          open("app/build.gradle", "w").write('plugins { id "com.android.application"; id "org.jetbrains.kotlin.android"; id "kotlin-kapt" }\nandroid { namespace "com.example.iptv"; compileSdk 34; defaultConfig { applicationId "com.example.iptv"; minSdk 21; targetSdk 34; versionCode 1; versionName "1.0" }; compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }; kotlinOptions { jvmTarget = "17" }; buildFeatures { compose true }; composeOptions { kotlinCompilerExtensionVersion "1.5.10" } }\ndependencies { implementation "androidx.core:core-ktx:1.12.0"; implementation "androidx.lifecycle:lifecycle-runtime-ktx:2.7.0"; implementation "androidx.lifecycle:lifecycle-viewmodel-compose:2.7.0"; implementation "androidx.activity:activity-compose:1.8.2"; implementation platform("androidx.compose:compose-bom:2024.02.00"); implementation "androidx.compose.ui:ui"; implementation "androidx.compose.ui:ui-graphics"; implementation "androidx.compose.material3:material3"; implementation "androidx.compose.material:material-icons-extended"; implementation "androidx.tv:tv-foundation:1.0.0-alpha10"; implementation "androidx.tv:tv-material:1.0.0-alpha10"; implementation "org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3"; implementation "androidx.media3:media3-exoplayer:1.2.1"; implementation "androidx.media3:media3-exoplayer-hls:1.2.1"; implementation "androidx.media3:media3-ui:1.2.1"; implementation "androidx.media3:media3-session:1.2.1"; implementation "io.coil-kt:coil-compose:2.5.0"; implementation "androidx.room:room-runtime:2.6.1"; implementation "androidx.room:room-ktx:2.6.1"; kapt "androidx.room:room-compiler:2.6.1"; implementation "androidx.work:work-runtime-ktx:2.9.0"; implementation "androidx.datastore:datastore-preferences:1.0.0" }\n')
+          EOF
       - uses: gradle/actions/setup-gradle@v3
       - run: gradle wrapper --gradle-version 8.2 && ./gradlew assembleDebug --stacktrace
       - uses: actions/upload-artifact@v4
