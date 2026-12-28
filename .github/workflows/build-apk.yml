@@ -148,6 +148,10 @@ jobs:
       - name: Build Debug APK
         run: ./gradlew assembleDebug --stacktrace
 
+      - name: Mostrar ViewModel.kt si falla
+        if: failure()
+        run: cat app/src/main/java/com/example/iptv/ui/ViewModel.kt
+
       - name: Subir APK
         uses: actions/upload-artifact@v4
         with:
